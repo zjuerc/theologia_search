@@ -1,76 +1,100 @@
 [CmdletBinding()]
 param(
-    [string]$PythonExe = "python",
-    [string]$IsccPath = ""
+    [string]$PythonExe = 'python',
+    [string]$IsccPath = '',
+    [string]$LibraryDir = '',
+    [string]$ModelsDir = ''
 )
 
-$ErrorActionPreference = "Stop"
-$InstallerDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ErrorActionPreference = 'Stop'
+$InstallerDir = $PSScriptRoot
 $ProjectRoot = Split-Path -Parent $InstallerDir
-Set-Location $ProjectRoot
+Set-Location -LiteralPath $ProjectRoot
 
-$index = Join-Path $ProjectRoot "generated\semantic_index.sqlite"
-$manifest = Join-Path $ProjectRoot "generated\index_manifest.json"
-if (!(Test-Path $index) -or !(Test-Path $manifest)) {
-    throw "The generated SQLite index and manifest are required before packaging."
+if ((git branch --show-current) -ne 'master') {
+    throw 'Build the public installer from master.'
 }
-
-Write-Host "Checking the source index..."
-& $PythonExe -c "import json,sqlite3,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); c=sqlite3.connect(sys.argv[2]); assert c.execute('select count(*) from evidence').fetchone()[0] == m['evidence_count']; assert c.execute('select count(*) from author_periods').fetchone()[0] == m['author_period_count']; print('Source index verified')" $manifest $index
-if ($LASTEXITCODE -ne 0) { throw "Source index validation failed." }
-
-$sourcePolicyCheck = @'
-import json
-import sqlite3
-import sys
-from pathlib import Path
-
-manifest_path, index_path, project_root = map(Path, sys.argv[1:])
-manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-for key in ("morphology_config_digest", "morphology_schema_version", "morphology_form_count", "morphology_match_count"):
-    assert key not in manifest, f"obsolete manifest field: {key}"
-for name in ("morphology.py", "morphology_terms.json", "concept_query_lexicon.json", "author_periods.json"):
-    assert not (project_root / name).exists(), f"obsolete source resource exists: {name}"
-with sqlite3.connect(index_path) as con:
-    tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert not tables.intersection({"morphology_forms", "evidence_morphology", "morphology_stats"}), "obsolete morphology table present"
-    con.execute("SELECT author_norm FROM evidence_mentioned_authors LIMIT 1").fetchone()
-print("Source packaging policy verified")
-'@
-& $PythonExe -c $sourcePolicyCheck $manifest $index $ProjectRoot
-if ($LASTEXITCODE -ne 0) { throw "Source packaging policy validation failed." }
-
-Remove-Item -Recurse -Force (Join-Path $ProjectRoot "build\TheologiaSearch") -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force (Join-Path $ProjectRoot "dist\TheologiaSearch") -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force (Join-Path $ProjectRoot "release") -ErrorAction SilentlyContinue
-
-Write-Host "Building the self-contained application..."
-& $PythonExe -m PyInstaller --noconfirm --clean (Join-Path $InstallerDir "TheologiaSearch.spec")
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
-
-Write-Host "Verifying the packaged payload..."
-& $PythonExe (Join-Path $InstallerDir "verify_package.py") (Join-Path $ProjectRoot "dist\TheologiaSearch")
-if ($LASTEXITCODE -ne 0) { throw "Packaged payload validation failed." }
-
-Write-Host "Running the packaged startup smoke test..."
-$packagedExe = Join-Path $ProjectRoot "dist\TheologiaSearch\TheologiaSearch.exe"
-& $packagedExe --self-test
-if ($LASTEXITCODE -ne 0) { throw "Packaged startup smoke test failed." }
+if (!$LibraryDir) { $LibraryDir = Join-Path $ProjectRoot 'generated' }
+if (!$ModelsDir) {
+    $ModelsDir = & $PythonExe -c 'from library_pipeline.model_paths import models_directory; print(models_directory())'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not locate build-time Qwen snapshots. Pass -ModelsDir.' }
+}
+$ModelsDir = (Resolve-Path -LiteralPath $ModelsDir).Path
 
 if (!$IsccPath) {
     $candidates = @(
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
-        "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe"
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
     )
-    $IsccPath = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    $IsccPath = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 }
-if (!$IsccPath -or !(Test-Path $IsccPath)) {
-    throw "Inno Setup 6 ISCC.exe was not found. Install Inno Setup 6 on the build machine or pass -IsccPath."
+if (!$IsccPath -or !(Test-Path -LiteralPath $IsccPath -PathType Leaf)) {
+    throw 'Inno Setup ISCC.exe was not found. Install Inno Setup 6.7 or pass -IsccPath.'
 }
 
-Write-Host "Creating the single installer executable..."
-& $IsccPath (Join-Path $InstallerDir "TheologiaSearch.iss")
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
+$run = Join-Path $ProjectRoot ('build\public-installer\' + [guid]::NewGuid().ToString('N'))
+$release = Join-Path $ProjectRoot ('release\public-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$stage = Join-Path $run 'stage'
+$dist = Join-Path $run 'dist'
+$compiled = Join-Path $run 'setup'
+New-Item -ItemType Directory -Path $stage,$compiled | Out-Null
+Write-Host "Build staging: $run"
 
-Write-Host "Created: $ProjectRoot\release\Theologia Search Setup.exe"
+& $PythonExe (Join-Path $InstallerDir 'stage_public.py') $LibraryDir $stage --models-dir $ModelsDir
+if ($LASTEXITCODE -ne 0) { throw 'Public library or model verification failed.' }
+
+& $PythonExe -m PyInstaller --noconfirm --clean --distpath $dist --workpath (Join-Path $run 'freeze') (Join-Path $InstallerDir 'TheologiaSearch.spec')
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
+
+$payload = Join-Path $dist 'TheologiaSearch'
+$resources = Join-Path $payload '_internal'
+Copy-Item -LiteralPath (Join-Path $stage 'generated'),(Join-Path $stage 'model-receipts') -Destination $resources -Recurse
+Copy-Item -LiteralPath (Join-Path $stage 'runtime-notices') -Destination (Join-Path $resources 'license') -Recurse
+& $PythonExe (Join-Path $InstallerDir 'verify_package.py') $payload
+if ($LASTEXITCODE -ne 0) { throw 'Packaged payload validation failed.' }
+
+$packagedExe = Join-Path $payload 'TheologiaSearch.exe'
+$oldBackend = $env:THEOLOGIA_SEARCH_BACKEND
+$oldModels = $env:THEOLOGIA_MODELS_DIR
+$oldAppData = $env:LOCALAPPDATA
+$oldQt = $env:QT_QPA_PLATFORM
+try {
+    $env:LOCALAPPDATA = Join-Path $ProjectRoot ('build\smoke-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    $env:QT_QPA_PLATFORM = 'offscreen'
+    $env:THEOLOGIA_SEARCH_BACKEND = 'auto'
+    $env:THEOLOGIA_MODELS_DIR = Join-Path $run 'no-models'
+    $report = Join-Path $run 'smoke-regular.json'
+    $process = Start-Process -FilePath $packagedExe -ArgumentList @('--self-test','--self-test-report',('"' + $report + '"')) -Wait -WindowStyle Hidden -PassThru
+    if ($process.ExitCode -ne 0) { throw "Packaged regular search failed. See $report." }
+
+    $env:THEOLOGIA_MODELS_DIR = $ModelsDir
+    $report = Join-Path $run 'smoke-semantic.json'
+    $process = Start-Process -FilePath $packagedExe -ArgumentList @('--self-test-semantic','--self-test-report',('"' + $report + '"'),'--self-test-query','forgiveness','--self-test-query','forgiveness') -Wait -WindowStyle Hidden -PassThru
+    if ($process.ExitCode -ne 0) { throw "Packaged semantic search failed. See $report." }
+    $audit = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+    if ($audit.runtime.embedding.calls -lt 1 -or !$audit.runtime.reranking.reranking -or $audit.runtime.reranking.policy.reranking -ne 'cpu') {
+        throw "Packaged semantic search did not exercise both CPU models. See $report."
+    }
+} finally {
+    $env:THEOLOGIA_SEARCH_BACKEND = $oldBackend
+    $env:THEOLOGIA_MODELS_DIR = $oldModels
+    $env:LOCALAPPDATA = $oldAppData
+    $env:QT_QPA_PLATFORM = $oldQt
+}
+
+$manifest = Join-Path $stage 'qwen_downloads.iss'
+$payloadBytes = [int64](Get-ChildItem -LiteralPath $payload -Recurse -File | Measure-Object -Sum Length).Sum
+& $IsccPath "/O$compiled" "/DDistDir=$payload" "/DQwenDownloads=$manifest" "/DInstalledBytes=$payloadBytes" (Join-Path $InstallerDir 'TheologiaSearch.iss')
+if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
+
+$files = @(Get-ChildItem -LiteralPath $compiled -File | Sort-Object Name)
+if (!$files -or ($files | Where-Object Length -ge 2GB)) { throw 'Installer output is missing or exceeds the release asset limit.' }
+New-Item -ItemType Directory -Path $release | Out-Null
+foreach ($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination $release }
+$checksums = $files | ForEach-Object {
+    $hash = (Get-FileHash -LiteralPath (Join-Path $release $_.Name) -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $($_.Name)"
+}
+$checksums | Set-Content -LiteralPath (Join-Path $release 'SHA256SUMS.txt') -Encoding ascii
+Write-Host "Created public installer: $release"

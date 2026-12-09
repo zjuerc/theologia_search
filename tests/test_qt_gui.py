@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -8,8 +9,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 try:
-    from PySide6 import QtWidgets
     from theologia_search import qt_gui
+    from PySide6 import QtWidgets
 except (ModuleNotFoundError, SystemExit):  # pragma: no cover - optional GUI dependency.
     QtWidgets = None
     qt_gui = None
@@ -37,7 +38,8 @@ class QtGuiVisualTests(unittest.TestCase):
 
     def test_advanced_dialog_has_matching_shell_and_compact_connectors(self):
         window = qt_gui.TheologiaSearchWindow()
-        dialog = qt_gui.AdvancedSearchDialog(window)
+        with patch.object(qt_gui.core_gui, "registered_author_names", return_value=("John Calvin",)):
+            dialog = qt_gui.AdvancedSearchDialog(window)
         try:
             self.assertEqual(dialog.objectName(), "AdvancedSearchDialog")
             self.assertEqual(dialog.windowModality(), qt_gui.QtCore.Qt.WindowModality.ApplicationModal)

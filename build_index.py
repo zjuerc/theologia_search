@@ -285,6 +285,7 @@ def insert_metadata(
     evidence_count: int,
     term_count: int,
     author_period_rows: list[dict],
+    portable: bool = False,
 ) -> None:
     metadata = {
         "dataset_version": DATASET_VERSION,
@@ -292,7 +293,7 @@ def insert_metadata(
         "author_period_schema_version": periods.AUTHOR_PERIOD_SCHEMA_VERSION,
         "author_periods_digest": periods.author_periods_digest(author_period_rows),
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "kb_dir": str(kb_dir),
+        "kb_dir": "." if portable else str(kb_dir),
         "kb_schema_version": display_text(manifest.get("schema_version")),
         "kb_builder_version": display_text(manifest.get("builder_version")),
         "kb_generated_at": display_text(manifest.get("generated_at")),
@@ -318,6 +319,9 @@ def build_semantic_index(
     index_path: Path = DEFAULT_INDEX_PATH,
     index_manifest_path: Path = DEFAULT_INDEX_MANIFEST_PATH,
     layer: str = "primary",
+    author_period_rows: list[dict] | None = None,
+    include_kb_support: bool = False,
+    portable: bool = False,
 ) -> dict:
     manifest = load_manifest(kb_dir)
     sources = load_sources(manifest, kb_dir)
@@ -326,7 +330,9 @@ def build_semantic_index(
     evidence_terms = load_evidence_terms(manifest, kb_dir, evidence_ids)
     evidence_scriptures = load_evidence_scriptures(manifest, kb_dir, evidence_ids)
     term_stats = compute_term_stats(evidence_rows, evidence_terms)
-    author_period_rows = load_author_period_rows(index_path)
+    author_period_rows = (load_author_period_rows(index_path) if author_period_rows is None
+                          else list(author_period_rows))
+    support_metadata = {}
     author_period_lookup = periods.build_author_lookup(author_period_rows)
 
     index_path.parent.mkdir(parents=True, exist_ok=True)
@@ -347,6 +353,7 @@ def build_semantic_index(
             evidence_count=len(evidence_rows),
             term_count=len(term_stats),
             author_period_rows=author_period_rows,
+            portable=portable,
         )
 
         con.executemany(
@@ -524,6 +531,20 @@ def build_semantic_index(
         )
         install_page_locations(con, kb_dir, manifest)
         con.commit()
+        if include_kb_support:
+            con.row_factory = sqlite3.Row
+            try:
+                from .library_pipeline import kb as full_kb
+            except ImportError:
+                from library_pipeline import kb as full_kb
+            snapshot = full_kb.inventory(kb_dir)
+            counts = full_kb.add_projection(con, kb_dir, snapshot)
+            full_kb.verify_projection(con, kb_dir, snapshot)
+            if full_kb.inventory(kb_dir)["fingerprint"] != snapshot["fingerprint"]:
+                raise SemanticSearchError("KB inputs changed during index build")
+            support_metadata = {"kb_snapshot_sha256":snapshot["fingerprint"],
+                "kb_support_schema_version":"1.0.0", "kb_input_files":snapshot["files"],
+                "support_record_counts":counts}
     except Exception:
         con.rollback()
         raise
@@ -536,9 +557,9 @@ def build_semantic_index(
     index_manifest = {
         "dataset_version": DATASET_VERSION,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "index_path": str(index_path),
+        "index_path": index_path.name if portable else str(index_path),
         "semantic_index_schema_version": SEMANTIC_INDEX_SCHEMA_VERSION,
-        "kb_dir": str(kb_dir),
+        "kb_dir": "." if portable else str(kb_dir),
         "kb_schema_version": manifest.get("schema_version"),
         "kb_builder_version": manifest.get("builder_version"),
         "kb_generated_at": manifest.get("generated_at"),
@@ -557,6 +578,7 @@ def build_semantic_index(
     }
     if manifest.get("pagination"):
         index_manifest["pagination"] = manifest["pagination"]
+    index_manifest.update(support_metadata)
     write_json(index_manifest_path, index_manifest)
     return index_manifest
 

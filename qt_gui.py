@@ -11,6 +11,12 @@ import sqlite3
 from pathlib import Path
 
 try:
+    from .qt_runtime import prepare_qt_runtime
+except ImportError:
+    from qt_runtime import prepare_qt_runtime
+prepare_qt_runtime()
+
+try:
     from PySide6 import QtCore, QtGui, QtWidgets
 except ModuleNotFoundError as exc:  # pragma: no cover - depends on optional GUI dependency.
     print(
@@ -953,7 +959,7 @@ class ResultCard(QtWidgets.QFrame):
         elif normalized in {"weak", "1"}:
             stars = "★☆☆☆☆"
         else:
-            stars = quality
+            stars = ""
         star_label = QtWidgets.QLabel(stars)
         star_label.setStyleSheet(f"color: {COLORS['line_dark']}; font-family: {FONT_SERIF}; font-size: 17px;")
         layout.addWidget(star_label)
@@ -1162,6 +1168,7 @@ class TheologiaSearchWindow(QtWidgets.QMainWindow):
         self.selected_result_index: int | None = None
         self.thread: QtCore.QThread | None = None
         self.worker: SearchWorker | None = None
+        self._close_after_search = False
         self.current_advanced_criteria: AdvancedSearchCriteria | None = None
 
         load_project_fonts()
@@ -1350,6 +1357,7 @@ class TheologiaSearchWindow(QtWidgets.QMainWindow):
 
     def _set_status(self, text: str, *, error: bool = False) -> None:
         self.status_label.setText(text)
+        self.status_label.setToolTip(text)
         color = COLORS["error"] if error else COLORS["success"]
         self.status_dot.setStyleSheet(f"background: {color}; border-radius: 5px;")
 
@@ -1384,6 +1392,9 @@ class TheologiaSearchWindow(QtWidgets.QMainWindow):
         self.results_count_label.setText("Results")
         label = QtWidgets.QLabel(message)
         label.setObjectName("EmptyState")
+        label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.results_layout.addWidget(label, 1)
 
@@ -1488,6 +1499,8 @@ class TheologiaSearchWindow(QtWidgets.QMainWindow):
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self._search_finished)
         self.worker.failed.connect(self._search_failed)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.worker.failed.connect(self.worker.deleteLater)
         self.worker.finished.connect(self.thread.quit)
         self.worker.failed.connect(self.thread.quit)
         self.thread.finished.connect(self._search_thread_finished)
@@ -1523,6 +1536,8 @@ class TheologiaSearchWindow(QtWidgets.QMainWindow):
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self._search_finished)
         self.worker.failed.connect(self._search_failed)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.worker.failed.connect(self.worker.deleteLater)
         self.worker.finished.connect(self.thread.quit)
         self.worker.failed.connect(self.thread.quit)
         self.thread.finished.connect(self._search_thread_finished)
@@ -1530,29 +1545,45 @@ class TheologiaSearchWindow(QtWidgets.QMainWindow):
 
     @QtCore.Slot(object)
     def _search_finished(self, output: core_gui.SearchOutput) -> None:
+        if self._close_after_search:
+            return
         self.current_results = output.results
         self._render_results(output.results, output.period_groups)
         if not output.advanced:
             self.history = core_gui.add_history_item(self.history, output.query)
             core_gui.save_history(self.history, self.history_path)
             self._refresh_history()
-        self._set_status(f"{len(output.results)} results")
+        status = f"{len(output.results)} results"
+        self._set_status(f"{status}. {output.notice}" if output.notice else status)
 
     @QtCore.Slot(str)
     def _search_failed(self, message: str) -> None:
-        self._render_empty_results("Search failed.")
-        self._set_status(f"Error: {message}", error=True)
+        if self._close_after_search:
+            return
+        self.current_results = []
+        self._render_empty_results(f"Search failed.\n\n{message or 'No additional error details were reported.'}")
+        self._set_status("Search failed", error=True)
+        self.status_label.setToolTip(message)
 
     @QtCore.Slot()
     def _search_thread_finished(self) -> None:
-        if self.worker is not None:
-            self.worker.deleteLater()
         if self.thread is not None:
             self.thread.deleteLater()
         self.worker = None
         self.thread = None
         self.search_button.setEnabled(True)
         self.advance_button.setEnabled(True)
+        if self._close_after_search:
+            self.close()
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802
+        # A QThread cannot be destroyed while PyTorch is still executing in it.
+        if self.thread is not None and self.thread.isRunning():
+            self._close_after_search = True
+            self.hide()
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _search_history_item(self, item: QtWidgets.QListWidgetItem) -> None:
         query = item.data(QtCore.Qt.ItemDataRole.UserRole) or ""
@@ -1606,14 +1637,22 @@ class TheologiaSearchWindow(QtWidgets.QMainWindow):
 def main(argv: list[str] | None = None) -> int:
     configure_output()
     arguments = argv or sys.argv
-    self_test = "--self-test" in arguments
+    self_test = "--self-test" in arguments or "--self-test-semantic" in arguments
     app = QtWidgets.QApplication(arguments)
     try:
-        if not DEFAULT_INDEX_PATH.exists():
-            raise RuntimeError(f"The search database is missing:\n{DEFAULT_INDEX_PATH}")
-        with sqlite3.connect(str(DEFAULT_INDEX_PATH)) as con:
+        from .search_mode import source_index
+    except ImportError:
+        from search_mode import source_index
+    try:
+        index = source_index(DEFAULT_INDEX_PATH)
+        if not index.exists():
+            raise RuntimeError("The search database is missing.")
+        with sqlite3.connect(index.resolve().as_uri() + '?mode=ro', uri=True) as con:
             con.execute("SELECT evidence_id FROM evidence LIMIT 1").fetchone()
-    except (OSError, sqlite3.DatabaseError, RuntimeError) as exc:
+    except (OSError, sqlite3.DatabaseError, RuntimeError, ValueError, TypeError, KeyError, ImportError) as exc:
+        if self_test:
+            report_self_test(arguments, {"error": str(exc)})
+            return 1
         QtWidgets.QMessageBox.critical(
             None,
             "Theologia Search could not start",
@@ -1621,12 +1660,62 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     if self_test:
-        return 0
+        return search_self_test(arguments, index)
     load_project_fonts()
     app.setApplicationName("Theologia Search")
-    window = TheologiaSearchWindow()
+    window = TheologiaSearchWindow(index_path=index)
     window.showMaximized()
     return app.exec()
+
+
+def report_self_test(arguments, result):
+    if "--self-test-report" in arguments:
+        target = Path(arguments[arguments.index("--self-test-report") + 1])
+        target.write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+
+def search_self_test(arguments, index):
+    from time import perf_counter
+
+    semantic = "--self-test-semantic" in arguments
+    queries = [arguments[i + 1] for i, arg in enumerate(arguments) if arg == "--self-test-query"]
+    queries = queries or ["forgiveness"]
+    reports = []
+    try:
+        for query in queries:
+            started = perf_counter()
+            output = core_gui.run_search(query, limit=1, index_path=index)
+            elapsed = perf_counter() - started
+            result = output.results[0] if output.results else {}
+            entry = {
+                "query": query,
+                "seconds": elapsed,
+                "notice": output.notice,
+                "evidence_id": result.get("evidence_id"),
+                "backend": result.get("retrieval_layer"),
+                "score": result.get("reranker_score"),
+                "citation": core_gui.citation_text(result) if result else None,
+            }
+            reports.append(entry)
+            ranked = entry["backend"] in {"model_semantic", "qwen_semantic"}
+            if not result or ranked != semantic:
+                report_self_test(arguments, {"searches": reports})
+                return 2
+        audit = None
+        if semantic:
+            try:
+                from .qwen_search.backend import get_backend
+                from .search_mode import select_search
+            except ImportError:
+                from qwen_search.backend import get_backend
+                from search_mode import select_search
+            profile = select_search(index).profile
+            audit = get_backend(index, profile=profile).runtime.audit()
+        report_self_test(arguments, {"searches": reports, "runtime": audit})
+    except (OSError, RuntimeError, ValueError, ImportError, sqlite3.Error) as error:
+        report_self_test(arguments, {"searches": reports, "error": str(error)})
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

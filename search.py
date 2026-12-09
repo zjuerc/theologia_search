@@ -2266,6 +2266,10 @@ def print_expansion(expansion: QueryExpansion) -> None:
 
 
 def print_query_plan(expansion: QueryExpansion) -> None:
+    if hasattr(expansion, 'retrieval_plan'):
+        print('Qwen query plan:')
+        print(json.dumps(expansion.retrieval_plan, ensure_ascii=False, indent=2))
+        return
     print("Query plan:")
     print(f"  raw_query_terms: {', '.join(expansion.raw_query_terms) or '(none)'}")
     if expansion.mechanical_variants:
@@ -2314,6 +2318,7 @@ def print_jsonl(
             json.dumps(
                 {
                     "type": "expansion",
+                    **({"applied": False} if hasattr(expansion, 'retrieval_plan') else {}),
                     "concept": expansion.concept,
                     "direct_terms": expansion.direct_terms,
                     "expanded_terms": expansion.expanded_terms,
@@ -2336,6 +2341,7 @@ def print_jsonl(
             json.dumps(
                 {
                     "type": "query_plan",
+                    **({"retrieval": expansion.retrieval_plan} if hasattr(expansion, 'retrieval_plan') else {}),
                     "concept": expansion.concept,
                     "raw_query_terms": expansion.raw_query_terms,
                     "mechanical_variants": expansion.mechanical_variants,
@@ -2498,8 +2504,7 @@ def ensure_index(args: argparse.Namespace) -> None:
         return
     if not args.index.exists():
         raise SemanticSearchError(
-            f"missing semantic index: {args.index}. Run theologia_search/build_index.py first, "
-            "or pass --rebuild-index."
+            "The search database is missing. Run build_index.py or prepare_library.py first."
         )
 
 
@@ -2565,13 +2570,36 @@ def main(argv: list[str] | None = None) -> int:
             setattr(args, name, " ".join(value))
     if args.limit < 1:
         parser.error("--limit must be at least 1")
-    if args.candidate_limit < args.limit:
-        parser.error("--candidate-limit must be greater than or equal to --limit")
+    import sys
+    try:
+        from .search_mode import SearchSetupError, select_search
+    except ImportError:
+        from search_mode import SearchSetupError, select_search
 
     try:
+        raw = argv if argv is not None else sys.argv[1:]
+        try:
+            selection = select_search(args.index, explicit=any(
+                flag == '--index' or flag.startswith('--index=') for flag in raw))
+        except SearchSetupError as error:
+            raise SemanticSearchError(str(error)) from error
+        args.index = selection.index
+        if selection.semantic:
+            if args.rebuild_index:
+                raise SemanticSearchError('Run prepare_library.py all to rebuild a semantic profile.')
+            if args.layer != 'primary':
+                raise SemanticSearchError('Semantic vectors are available only for the primary evidence layer.')
+            if any(flag.split('=', 1)[0] in {'--candidate-limit', '--lexicon', '--cooccurrence-expansion'} for flag in raw):
+                print('notice: semantic search uses cosine candidates and the original query.', file=sys.stderr)
+        elif args.candidate_limit < args.limit:
+            parser.error("--candidate-limit must be greater than or equal to --limit")
+        if selection.notice:
+            print(selection.notice, file=sys.stderr)
+        lookup = selection.bind(search_concept)
+        lookup_by_period = selection.bind(search_concept_by_period)
         ensure_index(args)
-        lexicon = load_lexicon(args.lexicon)
-        con = sqlite3.connect(str(args.index))
+        lexicon = {} if selection.semantic else load_lexicon(args.lexicon)
+        con = sqlite3.connect(args.index.resolve().as_uri() + '?mode=ro', uri=True)
         configure_search_connection(con)
         con.row_factory = sqlite3.Row
         try:
@@ -2584,7 +2612,7 @@ def main(argv: list[str] | None = None) -> int:
             sources = load_sources_from_index(con)
             source_ids = resolve_source_ids(args.source, sources)
             if args.period_sections:
-                results, expansion = search_concept_by_period(
+                results, expansion = lookup_by_period(
                     con,
                     args.concept,
                     lexicon,
@@ -2598,7 +2626,7 @@ def main(argv: list[str] | None = None) -> int:
                     cluster_results=args.cluster_results,
                 )
             else:
-                results, expansion = search_concept(
+                results, expansion = lookup(
                     con,
                     args.concept,
                     lexicon,

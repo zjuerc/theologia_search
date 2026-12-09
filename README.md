@@ -72,59 +72,18 @@ not contain the raw knowledge-base repository or original book PDFs.
 
 ## 2. Build and Install
 
-### Build-machine prerequisites
-
-The build process targets Windows 10 and Windows 11. The build machine needs:
-
-- Python.
-- PySide6, installed from `requirements-gui.txt`.
-- PyInstaller, installed from `requirements-build.txt`.
-- Inno Setup 6.
-- The generated SQLite index at `generated/semantic_index.sqlite`.
-
-End users do not need Python, pip, PySide6, PyInstaller, Inno Setup, or an
-internet connection.
-
-Install the Python build requirements:
-
-```powershell
-python -m pip install -r ./requirements-gui.txt
-python -m pip install -r ./requirements-build.txt
-```
-
-### Create the installer
-
-From this `theologia_search` folder, run:
-
-```powershell
-./installer/build_installer.ps1 -PythonExe ".\.venv\Scripts\python.exe"
-```
-
-The script validates the SQLite manifest, creates the PyInstaller application
-folder, validates the packaged payload, runs the executable startup self-test,
-and invokes Inno Setup.
-
-It recreates these generated folders automatically:
-
-```text
-build/
-dist/
-release/
-```
-
-The final installer is:
-
-```text
-release/Theologia Search Setup.exe
-```
+Build the Windows x64 installer on `master` using the approved public bundle
+under `generated`. See the [installer build instructions](installer/BUILD.md)
+for the CPU packaging environment and build command.
 
 Precompiled installers and separately downloadable SQLite datasets are
 available on the [Theologia Search GitHub Releases page](https://github.com/zjuerc/theologia_search/releases/latest).
 
-The installer includes the Python runtime, PySide6 and Qt libraries, the SQLite
-database, search configuration, fonts, artwork, README, and `CATALOG.txt`.
-The current installed payload is approximately 1.9 GB; the compressed setup file
-is substantially smaller.
+The installer includes the Python and CPU inference runtimes, PySide6 and
+Qt, the public SQLite library, and its precomputed vectors. During setup,
+select **Download Qwen semantic search** to fetch about 2.4 GB of model files.
+With Qwen installed, the Search button uses semantic search automatically.
+You can skip the download and use regular search, or rerun setup to add Qwen.
 
 ### Licensing
 
@@ -147,10 +106,8 @@ The user can choose another installation directory in the wizard. The installer
 creates a Start Menu shortcut and offers an optional Desktop shortcut. It also
 registers a normal Windows uninstaller.
 
-The setup executable should be published as a release asset on the [Theologia
-Search GitHub Releases page](https://github.com/zjuerc/theologia_search/releases/latest).
-Users only need to download and run the setup file; they do not need the
-repository, `index_manifest.json`, or the original SQLite file.
+Download the setup executable and every numbered setup data file from the
+same release. Put them in one folder and run the executable. [Theologia Search releases](https://github.com/zjuerc/theologia_search/releases/latest)
 
 ## 3. Using the Installed Qt GUI
 
@@ -265,12 +222,11 @@ assets/fonts/
 assets/png/
 ```
 
-The SQLite file is intentionally ignored by Git because it is approximately
-1.9 GB. It must be obtained separately when setting up a fresh checkout; it is
-not downloaded automatically by `git clone`.
+Git ignores the SQLite file. The public SQLite database is about 9.8 GiB.
+Obtain the library separately when setting up a fresh checkout.
 
-For a source checkout, the only large data file that must be supplied outside
-Git is the SQLite database. Place it here before launching the GUI:
+For regular search in a source checkout, place the SQLite database here
+before launching the GUI:
 
 ```text
 generated/semantic_index.sqlite
@@ -563,11 +519,8 @@ file in place.
 3. Run representative regular and advanced searches.
 4. Verify author and mentioned-author behavior.
 5. Run `check_index_sync.py` again.
-6. Rebuild the Windows installer so the new SQLite file is bundled:
-
-```powershell
-./installer/build_installer.ps1 -PythonExe ".\.venv\Scripts\python.exe"
-```
+6. For a public release, prepare the approved SQLite and its matching Qwen vectors
+   under `generated`. Follow the [installer build instructions](installer/BUILD.md).
 
 When building a newer dataset release, first update the `DATASET_VERSION`
 constant in `build_index.py`, for example from `1.0.0` to `1.1.0`:

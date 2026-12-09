@@ -7,6 +7,7 @@ import json
 import queue
 import re
 import sqlite3
+import sys
 import threading
 import tkinter as tk
 from dataclasses import dataclass
@@ -36,8 +37,6 @@ try:
         validate_advanced_criteria,
     )
 except ImportError:  # pragma: no cover - supports direct script execution.
-    import sys
-
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from pagination import attach_page_locations, format_page_locations
     from common import (
@@ -66,6 +65,12 @@ DEFAULT_LIMIT = 10
 MAX_HISTORY_ITEMS = 100
 
 
+try:
+    from .search_mode import SearchSetupError, select_search, source_index
+except ImportError:
+    from search_mode import SearchSetupError, select_search, source_index
+
+
 def registered_author_names(index_path: Path = DEFAULT_INDEX_PATH, *, mentioned: bool = False) -> tuple[str, ...]:
     """Return author choices directly from the SQLite evidence index."""
     if not index_path.exists():
@@ -91,6 +96,7 @@ class SearchOutput:
     discovered_phrases: list[str]
     period_groups: list[dict] | None = None
     advanced: bool = False
+    notice: str = ""
 
 
 @dataclass
@@ -259,6 +265,11 @@ def display_value(value, fallback: str = "") -> str:
 def result_fields(index: int, row: dict) -> list[tuple[str, str, str]]:
     page = format_page_locations(row)
     quality = display_value(row.get("quality_label") or row.get("match_quality"), "unknown")
+    if row.get("retrieval_layer") in {"qwen_semantic", "model_semantic"}:
+        model = row.get('score_model', 'Qwen')
+        quality = f"{model} {row['reranker_score']:.4f}" if row.get('semantic_pass') else 'Metadata match'
+    elif row.get("retrieval_layer") == "advanced_metadata":
+        quality = 'Metadata match'
     title = f"{index}. {display_value(row.get('source_id'), 'unknown source')}"
     heading = display_value(row.get("heading") or row.get("outline_path"))
     fields = [
@@ -292,6 +303,41 @@ def format_pdf_file_range(page_range: str) -> str:
 
 
 def result_explanation_lines(row: dict) -> list[tuple[str, str]]:
+    if row.get('retrieval_layer') == 'advanced_metadata':
+        return [
+            ('Source', display_value(row.get('source_title'))),
+            ('Author', display_value(row.get('author'))),
+            ('Mentioned authors', ', '.join(row.get('mentioned_authors') or []) or 'none'),
+            ('Page locations', format_page_locations(row)),
+            ('Evidence', display_value(row.get('evidence_id'))),
+            ('Match type', 'Metadata match'),
+            ('Matching fields', ', '.join(k for k,v in row.get('advanced_filter_matches',{}).items() if v)),
+            ('Reasons', '; '.join(row.get('advanced_filter_reasons') or [])),
+        ]
+    if row.get('retrieval_layer') in {'qwen_semantic', 'model_semantic'}:
+        legacy = row['retrieval_layer'] == 'qwen_semantic'
+        model = row.get('score_model', 'Qwen')
+        return [
+            ('Source', display_value(row.get('source_title'))),
+            ('Author', display_value(row.get('author'))),
+            ('Mentioned authors', ', '.join(row.get('mentioned_authors') or []) or 'none'),
+            ('Page locations', format_page_locations(row)),
+            ('Evidence', display_value(row.get('evidence_id'))),
+            ('Period', display_value(row.get('author_period_label'))),
+            ('Retrieval', 'Qwen embedding cosine candidates, then Qwen reranker' if legacy
+             else f'Cosine candidates, then {model} reranking'),
+            ('Cosine similarity', f"{row['embedding_cosine']:.8f}"),
+            ('Cosine rank in group', str(row['cosine_rank'])),
+            (f'{model} reranker score', f"{row['reranker_score']:.10f}"),
+            ('Qwen yes/no logit margin' if model == 'Qwen' else 'Ranking score',
+             f"{row.get('reranker_logit', 0):.8f}"),
+            ('Semantic cutoff', f"{row['semantic_cutoff']:.10f}"),
+            ('Semantic cutoff passed', 'yes' if row['semantic_pass'] else 'no'),
+            ('Accepted through', 'semantic relevance' if row['semantic_pass'] else 'metadata OR condition'),
+            ('Final rank in group', str(row['final_rank'])),
+            ('Matching metadata', ', '.join(k for k,v in row.get('advanced_filter_matches',{}).items() if v and k!='concept') or 'none'),
+            ('Score meaning', 'Model relevance score; not measured accuracy or confidence for this passage.'),
+        ]
     score_breakdown = row.get("score_breakdown") or {}
     page = format_page_locations(row)
     lines = [
@@ -367,15 +413,20 @@ def run_search(
     concept = display_text(query)
     if not concept:
         raise SemanticSearchError("Type a search query first.")
-    if not index_path.exists():
-        raise SemanticSearchError(f"Missing semantic index: {index_path}")
-    lexicon = load_lexicon(lexicon_path)
-    con = sqlite3.connect(str(index_path))
+    try:
+        selection = select_search(index_path, text_search=bool(concept))
+    except SearchSetupError as error:
+        raise SemanticSearchError(str(error)) from error
+    if not selection.index.is_file():
+        raise SemanticSearchError("The search database is missing. Prepare or build the SQLite library.")
+    lexicon = {} if selection.semantic and not getattr(sys, 'frozen', False) else load_lexicon(lexicon_path)
+    con = sqlite3.connect(selection.index.resolve().as_uri() + '?mode=ro', uri=True)
+    configure_search_connection(con)
     con.row_factory = sqlite3.Row
     try:
         if period_sections:
-            period_groups, _ = search_concept_by_period(
-                con,
+            (period_groups, _), notice = selection.run_gui(
+                search_concept_by_period, con,
                 concept,
                 lexicon,
                 limit=limit,
@@ -386,8 +437,8 @@ def run_search(
             results = [row for group in period_groups for row in group["results"]]
         else:
             period_groups = None
-            results, _ = search_concept(
-                con,
+            (results, _), notice = selection.run_gui(
+                search_concept, con,
                 concept,
                 lexicon,
                 limit=limit,
@@ -403,6 +454,7 @@ def run_search(
         results=results,
         discovered_phrases=aggregate_discovered_phrases(results),
         period_groups=period_groups,
+        notice=notice,
     )
 
 
@@ -421,16 +473,20 @@ def run_advanced_search(
     period_sections: bool = True,
 ) -> SearchOutput:
     criteria = validate_advanced_criteria(criteria)
-    if not index_path.exists():
-        raise SemanticSearchError(f"Missing semantic index: {index_path}")
-    lexicon = load_lexicon(lexicon_path)
-    con = sqlite3.connect(str(index_path))
+    try:
+        selection = select_search(index_path, text_search=bool(criteria.concept))
+    except SearchSetupError as error:
+        raise SemanticSearchError(str(error)) from error
+    if not selection.index.is_file():
+        raise SemanticSearchError("The search database is missing. Prepare or build the SQLite library.")
+    lexicon = {} if selection.semantic and not getattr(sys, 'frozen', False) else load_lexicon(lexicon_path)
+    con = sqlite3.connect(selection.index.resolve().as_uri() + '?mode=ro', uri=True)
     configure_search_connection(con)
     con.row_factory = sqlite3.Row
     try:
         if period_sections:
-            period_groups, _ = search_advanced_by_period(
-                con,
+            (period_groups, _), notice = selection.run_gui(
+                search_advanced_by_period, con,
                 criteria,
                 lexicon,
                 limit=limit,
@@ -438,8 +494,8 @@ def run_advanced_search(
             )
             results = [row for group in period_groups for row in group["results"]]
         else:
-            results, _ = search_advanced(
-                con,
+            (results, _), notice = selection.run_gui(
+                search_advanced, con,
                 criteria,
                 lexicon,
                 limit=limit,
@@ -454,6 +510,7 @@ def run_advanced_search(
         results=results,
         discovered_phrases=aggregate_discovered_phrases(results),
         period_groups=period_groups,
+        notice=notice,
         advanced=True,
     )
 
@@ -954,7 +1011,7 @@ class SemanticSearchApp:
             output: SearchOutput = payload  # type: ignore[assignment]
             self.current_results = output.results
             self._render_results(output.results, output.period_groups)
-            self.status_var.set(f"Found {len(output.results)} results")
+            self.status_var.set(f"Found {len(output.results)} results. {output.notice}".rstrip() if output.notice else f"Found {len(output.results)} results")
             if not output.advanced:
                 self.history = add_history_item(self.history, output.query)
                 save_history(self.history, self.history_path)
@@ -1173,7 +1230,13 @@ class SemanticSearchApp:
 def main() -> int:
     configure_output()
     root = tk.Tk()
-    SemanticSearchApp(root)
+    try:
+        index = source_index(DEFAULT_INDEX_PATH)
+    except ValueError as error:
+        messagebox.showerror('Theologia Search could not start', str(error), parent=root)
+        root.destroy()
+        return 1
+    SemanticSearchApp(root, index_path=index)
     root.mainloop()
     return 0
 

@@ -1,0 +1,6 @@
+# Install only for the optional source semantic backend.
+numpy>=2,<3
+torch>=2.6
+transformers>=5.26,<6
+matplotlib>=3.9,<4
+psutil>=6,<9

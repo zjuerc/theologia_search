@@ -54,7 +54,7 @@ except ImportError:  # pragma: no cover - supports direct script execution.
 
 
 SEMANTIC_INDEX_SCHEMA_VERSION = "1.6.0"
-DATASET_VERSION = "1.0.0"
+DATASET_VERSION = "2.0.0"
 
 
 SCHEMA_SQL = """

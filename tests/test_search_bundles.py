@@ -85,7 +85,8 @@ class PublishBundleTests(unittest.TestCase):
             build.mkdir()
             index = build/'semantic_index.sqlite'
             index.write_bytes(b'database')
-            write(build/'index_manifest.json', {'index_path': str(index), 'kb_dir': str(build)})
+            write(build/'index_manifest.json', {'index_path': str(index), 'kb_dir': str(build),
+                                                'dataset_version': '2.0.0'})
             vectors = build/'vectors'
             vectors.mkdir()
             (vectors/'vectors.npy').write_bytes(b'vectors')
@@ -102,5 +103,9 @@ class PublishBundleTests(unittest.TestCase):
             binding = read(active/'search_profiles'/'gte'/'active.json')
             self.assertEqual(binding['index'], 'semantic_index.sqlite')
             self.assertEqual(binding['embedding_dir'], 'search_profiles/gte/vectors')
-            self.assertEqual((active/binding['embedding_dir']/'vectors.npy').read_bytes(), b'vectors')
+            vector_dir = active/binding['embedding_dir']
+            self.assertEqual((vector_dir/'vectors.npy').read_bytes(), b'vectors')
+            self.assertEqual(binding['dataset_version'], '2.0.0')
+            self.assertEqual(read(vector_dir/'manifest.json')['dataset_version'], '2.0.0')
+            self.assertEqual(read(vector_dir/'ready.json')['dataset_version'], '2.0.0')
             self.assertEqual(read(active/'index_manifest.json')['kb_dir'], '.')

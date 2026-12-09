@@ -63,9 +63,11 @@ not contain the raw knowledge-base repository or original book PDFs.
 
 ### Search policy
 
-- No AI models or embeddings are used for retrieval.
+- When Qwen is available, cosine similarity selects candidates and the reranker
+  scores the full passages.
+- Regular search uses deterministic query expansion and mechanical grammatical
+  variants.
 - No generated theological summaries or conclusions are stored.
-- Query expansion is deterministic; mechanical grammatical variants are generated at query time.
 - An external lexicon may be supplied explicitly for experiments; no bundled lexicon is required.
 - SQLite is a generated index and should be rebuilt from the KB rather than
   edited manually.
@@ -208,39 +210,20 @@ From this folder:
 python ./qt_gui.py
 ```
 
-The Qt GUI reads the default index from:
+The Qt GUI and CLI read the library from:
 
 ```text
 generated/semantic_index.sqlite
-```
-
-It also requires:
-
-```text
 generated/index_manifest.json
-assets/fonts/
-assets/png/
+generated/search_profiles/qwen/
 ```
 
-Git ignores the SQLite file. The public SQLite database is about 9.8 GiB.
-Obtain the library separately when setting up a fresh checkout.
-
-For regular search in a source checkout, place the SQLite database here
-before launching the GUI:
-
-```text
-generated/semantic_index.sqlite
-```
-
-Download the SQLite database from the matching release on the [Theologia Search GitHub Releases page](https://github.com/zjuerc/theologia_search/releases/latest).
-The packaged application already contains the database; this separate download is
-only for developers running the project from source.
-
-The matching `generated/index_manifest.json` must also be present beside it.
-That manifest is small and is tracked in this repository, but replace it with
-the matching manifest whenever the SQLite file comes from a different index
-build. No other dataset download is required: the fonts, artwork, search code,
-and optional generated search metadata are already part of the repository.
+For a fresh source checkout, download every numbered part of the data archive
+from the matching release. Put the parts together and extract from the first
+part with 7-Zip into the source folder. The archive creates `generated/` with
+the SQLite database, the matching manifest, and Qwen vectors. See
+[local search setup](LOCAL_SEARCH.md) for the optional models.
+[Theologia Search releases](https://github.com/zjuerc/theologia_search/releases/latest)
 
 Both files contain the same embedded `dataset_version`. The version is a
 release label, not part of either filename. After downloading or replacing a
@@ -256,11 +239,11 @@ distributed as a matched pair.
 
 ### Downloading a newer released dataset
 
-1. Download the newer SQLite database and its matching `index_manifest.json`
-   from the corresponding release on the [Theologia Search GitHub Releases page](https://github.com/zjuerc/theologia_search/releases/latest).
-2. Replace both `generated/semantic_index.sqlite` and
-   `generated/index_manifest.json`.
-3. Do not mix files from different downloads.
+1. Download all numbered parts of the data archive from the corresponding release.
+   [Theologia Search releases](https://github.com/zjuerc/theologia_search/releases/latest)
+2. Close Theologia Search and back up your existing `generated/` folder.
+3. Extract the archive beside the application so that the database, manifest,
+   and vector files come from the same release.
 4. Open the manifest and confirm its `dataset_version`.
 5. Run the command above and confirm the SQLite value is identical.
 6. Check synchronization:

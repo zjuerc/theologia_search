@@ -36,7 +36,7 @@ The output directory contains the setup executable, all numbered data files,
 and checksums.
 
 ```text
-theologia_search\release\public-YYYYMMDD-HHMMSS\
+theologia_search\release\public-vVERSION-YYYYMMDD-HHMMSS\
 ```
 
 The build verifies the public database, vector mapping, and model contract,

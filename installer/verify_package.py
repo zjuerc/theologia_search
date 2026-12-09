@@ -123,6 +123,12 @@ def main() -> int:
             f"manifest={manifest_version!r}, SQLite={sqlite_version!r}"
         )
         return 1
+    profile_dir = resources / "generated" / "search_profiles" / "qwen"
+    for path in (profile_dir / "active.json", profile_dir / "vectors" / "manifest.json",
+                 profile_dir / "vectors" / "ready.json"):
+        if json.loads(path.read_text(encoding="utf-8")).get("dataset_version") != sqlite_version:
+            print(f"Packaged search profile version mismatch in {path.name}")
+            return 1
     forbidden_tables = {"morphology_forms", "evidence_morphology", "morphology_stats"}
     if tables & forbidden_tables:
         print(f"Obsolete morphology tables remain: {sorted(tables & forbidden_tables)}")

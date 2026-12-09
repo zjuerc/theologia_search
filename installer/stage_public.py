@@ -14,6 +14,7 @@ else:
     from public_library import PUBLIC_KB_SHA256, verify_public_library
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from build_index import DATASET_VERSION
 from library_pipeline.embeddings import EmbeddingStore
 from library_pipeline.storage import connection, file_hash, read, write
 from qwen_search.profiles import contained, default_qwen_profile
@@ -73,7 +74,11 @@ def stage_library(source, staging):
     manifest_path = source / 'index_manifest.json'
     manifest = read(manifest_path)
     ready = read(vectors / 'ready.json')
+    if any(item.get('dataset_version') != DATASET_VERSION for item in (manifest, active, ready)):
+        raise ValueError(f'Expected public library version {DATASET_VERSION}.')
     with EmbeddingStore(index, vectors, definition=profile.embedding.passage_contract) as store:
+        if store.manifest.get('dataset_version') != DATASET_VERSION:
+            raise ValueError(f'Expected public Qwen vector version {DATASET_VERSION}.')
         if store.manifest['sqlite_sha256'] != active['sqlite_sha256']:
             raise ValueError('The public profile and vectors refer to different databases.')
         with connection(index) as con:
@@ -85,7 +90,7 @@ def stage_library(source, staging):
     data.mkdir()
     target_vectors = contained(data, active['embedding_dir'])
     target_vectors.mkdir(parents=True)
-    for path in (manifest_path, profile.active_path, vectors / 'manifest.json'):
+    for path in (manifest_path, profile.active_path, vectors / 'manifest.json', vectors / 'ready.json'):
         check_text(path)
     shutil.copyfile(index, data / index.name)
     shutil.copyfile(manifest_path, data / manifest_path.name)

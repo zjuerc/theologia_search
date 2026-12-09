@@ -25,7 +25,12 @@ def publish_bundle(profile, index, vectors, active):
     manifest = read(vectors / 'manifest.json')
     if ready['status'] != 'ready' or manifest['sqlite_sha256'] != active['sqlite_sha256']:
         raise ValueError('Vectors do not belong to the verified SQLite generation.')
-    published = {**active, 'index': database.name,
+    copying_index = index.resolve() != database.resolve()
+    manifest_path = index.parent / 'index_manifest.json'
+    index_manifest = read(manifest_path) if copying_index or manifest_path.is_file() else {}
+    dataset_version = index_manifest.get('dataset_version')
+    release_metadata = {'dataset_version': dataset_version} if dataset_version else {}
+    published = {**active, **release_metadata, 'index': database.name,
                  'embedding_dir': target_vectors.relative_to(root).as_posix()}
 
     with TemporaryDirectory(prefix='.search-publish-', dir=root, ignore_cleanup_errors=True) as temporary:
@@ -38,15 +43,14 @@ def publish_bundle(profile, index, vectors, active):
             if name != 'manifest.json':
                 link_or_copy(vectors / name, prepared / name)
         write(prepared / 'manifest.json',
-              {**manifest, 'version': 'library-embeddings-2', 'source_sqlite': database.name})
+              {**manifest, **release_metadata, 'version': 'library-embeddings-2', 'source_sqlite': database.name})
         ready['files']['manifest.json'] = file_hash(prepared / 'manifest.json')
-        write(prepared / 'ready.json', ready)
+        write(prepared / 'ready.json', {**ready, **release_metadata})
 
         replacements = []
-        if index.resolve() != database.resolve():
+        if copying_index:
             link_or_copy(index, stage / database.name)
             replacements.append((stage / database.name, database))
-            index_manifest = read(index.parent / 'index_manifest.json')
             write(stage / 'index_manifest.json', {**index_manifest, 'index_path': database.name, 'kb_dir': '.'})
             replacements.append((stage / 'index_manifest.json', root / 'index_manifest.json'))
         write(stage / 'active.json', published)

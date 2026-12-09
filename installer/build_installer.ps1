@@ -33,8 +33,12 @@ if (!$IsccPath -or !(Test-Path -LiteralPath $IsccPath -PathType Leaf)) {
     throw 'Inno Setup ISCC.exe was not found. Install Inno Setup 6.7 or pass -IsccPath.'
 }
 
+$version = & $PythonExe -c 'from build_index import DATASET_VERSION; print(DATASET_VERSION)'
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
+    throw 'Could not read the public release version.'
+}
 $run = Join-Path $ProjectRoot ('build\public-installer\' + [guid]::NewGuid().ToString('N'))
-$release = Join-Path $ProjectRoot ('release\public-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$release = Join-Path $ProjectRoot ("release\public-v$version-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $stage = Join-Path $run 'stage'
 $dist = Join-Path $run 'dist'
 $compiled = Join-Path $run 'setup'
@@ -85,7 +89,7 @@ try {
 
 $manifest = Join-Path $stage 'qwen_downloads.iss'
 $payloadBytes = [int64](Get-ChildItem -LiteralPath $payload -Recurse -File | Measure-Object -Sum Length).Sum
-& $IsccPath "/O$compiled" "/DDistDir=$payload" "/DQwenDownloads=$manifest" "/DInstalledBytes=$payloadBytes" (Join-Path $InstallerDir 'TheologiaSearch.iss')
+& $IsccPath "/O$compiled" "/DAppVersion=$version" "/DDistDir=$payload" "/DQwenDownloads=$manifest" "/DInstalledBytes=$payloadBytes" (Join-Path $InstallerDir 'TheologiaSearch.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
 
 $files = @(Get-ChildItem -LiteralPath $compiled -File | Sort-Object Name)

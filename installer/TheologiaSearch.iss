@@ -1,5 +1,7 @@
 #define AppName "Theologia Search"
-#define AppVersion "1.1.0"
+#ifndef AppVersion
+  #error Run build_installer.ps1 to read the release version
+#endif
 #define AppPublisher "Theologia Search"
 #define AppExeName "TheologiaSearch.exe"
 #ifndef DistDir
@@ -19,13 +21,15 @@
 AppId={{8E35C7A4-9DBA-4A75-8EA8-1A4B07A7A1C5}
 AppName={#AppName}
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 DefaultDirName={localappdata}\Theologia Search
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=no
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=Theologia Search Setup
+OutputBaseFilename=Theologia Search Setup {#AppVersion}
 Compression=zip/1
 SolidCompression=no
 DiskSpanning=yes

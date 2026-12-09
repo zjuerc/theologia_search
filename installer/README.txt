@@ -3,20 +3,25 @@ THEOLOGIA SEARCH
 
 Theologia Search is a desktop search application for a curated collection of
 Christian theological books. This package is self-contained: Python, PySide6,
-Qt, the search index, fonts, and artwork are included. No separate package
-installation is required.
+Qt, the public search library, precomputed vectors, fonts, and artwork are
+included. The Qwen model files are an optional download during setup.
 
 STARTING THE APP
 ----------------
 Use the Start Menu or Desktop shortcut to open Theologia Search. The installed
 folder contains TheologiaSearch.exe if you need to launch it directly.
 
-REGULAR SEARCH
---------------
+SEARCH
+------
 Enter a word or phrase in the main search box and select Search. Results are
 shown independently under Before Nicene, Nicene to Reformation, and
 Post-Reformation. Select a result to inspect its evidence and surrounding
 context.
+
+If you selected the Qwen download, semantic search runs locally on the CPU.
+It can take longer to load on the first query. Without the models, Search
+uses regular word search. Rerun setup and select the Qwen task to add or repair
+the models. You can use either search mode offline after setup completes.
 
 ADVANCED SEARCH
 ---------------
@@ -35,7 +40,7 @@ Mentioned author filter.
 
 DATA INCLUDED
 -------------
-This release contains the searchable SQLite dataset and application resources.
+This release contains the public SQLite dataset and matching search vectors.
 It does not include the raw knowledge-base files or original source PDFs.
 
 The installed folder also contains CATALOG.txt, a complete list of indexed

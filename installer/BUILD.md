@@ -5,34 +5,44 @@ PySide6, pip, PyInstaller, or Inno Setup.
 
 ## One-time build-machine setup
 
-Use Windows 10 or Windows 11 with a supported Python installation. From the
-repository root:
+Use x64 Windows 10 or 11, Python 3.12, and Inno Setup 6.7. Build in an isolated
+environment from the repository root on `master`. The CPU build can live
+under the ignored `build` directory.
 
 ```powershell
-python -m pip install -r .\requirements-gui.txt
-python -m pip install -r .\requirements-build.txt
+python -m venv .\build\installer-cpu
+$InstallerPython = '.\build\installer-cpu\Scripts\python.exe'
+& $InstallerPython -m pip install --index-url https://download.pytorch.org/whl/cpu --no-deps 'torch==2.14.1+cpu'
+& $InstallerPython -m pip install -r .\installer\requirements-public.txt
+& $InstallerPython -m pip check
 ```
 
-Install Inno Setup 6 separately. The build script searches the standard
-Program Files locations, or you can provide an explicit `-IsccPath`.
+Prepare the public SQLite library and its Qwen profile under
+`generated`. Keep the two verified snapshots available to the build for
+the semantic smoke test. These must be the same revisions and receipts the
+public profile expects. Pass `-ModelsDir` for a custom checkpoint location and
+`-IsccPath` if the compiler is outside the standard installation paths.
+
+For a new approved public library, update the KB and SQLite fingerprints in
+`installer/public_library.py` from the verified public bundle.
 
 ## Create the installer
 
 ```powershell
-Set-Location .\theologia_search
-.\installer\build_installer.ps1 -PythonExe python
+.\installer\build_installer.ps1 -PythonExe $InstallerPython
 ```
 
-The final file is created at:
+The output directory contains the setup executable, all numbered data files,
+and checksums.
 
 ```text
-theologia_search\release\Theologia Search Setup.exe
+theologia_search\release\public-YYYYMMDD-HHMMSS\
 ```
 
-The script validates the source index, creates the PyInstaller onedir payload,
-checks its manifest and SQLite counts, runs `TheologiaSearch.exe --self-test`,
-and only then invokes Inno Setup.
-
-The current semantic index is approximately 1.9 GB before installer
-compression. The final installer will therefore be substantially larger than
-a typical small desktop utility.
+The build verifies the public database, vector mapping, and model contract,
+then freezes the Qt application with CPU Torch. It runs regular and semantic
+search in the frozen app before compiling setup. The smoke reports are saved
+in the build staging directory. The installed app downloads official Qwen
+weights only when selected in setup.
+For unattended installs, pass `/TASKS=qwen` explicitly to request that
+download. An unsuccessful download leaves regular search available.

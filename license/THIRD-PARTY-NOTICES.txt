@@ -42,3 +42,14 @@ them commercially. Copyright law may differ in other countries.
 This notice does not grant rights in CCEL materials and does not determine the
 status of any individual work. Users must inspect the applicable book
 information and comply with the rights holder's terms and local law.
+
+3. SEMANTIC SEARCH
+
+The Windows installer includes CPU inference libraries. Their upstream
+licenses and notices are provided with the installed application. The
+optional Qwen3-Embedding-0.6B and Qwen3-Reranker-0.6B checkpoints are
+downloaded from the model publisher and are licensed under Apache 2.0.
+
+  https://huggingface.co/Qwen/Qwen3-Embedding-0.6B
+  https://huggingface.co/Qwen/Qwen3-Reranker-0.6B
+  https://www.apache.org/licenses/LICENSE-2.0

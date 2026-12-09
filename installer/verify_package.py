@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import sqlite3
 import sys
 from pathlib import Path
+
+try:
+    from .public_library import verify_public_library
+except ImportError:
+    from public_library import verify_public_library
 
 
 def main() -> int:
@@ -23,12 +29,22 @@ def main() -> int:
         resources / "license" / "CCEL-Copyright-Policy.txt",
         resources / "generated" / "semantic_index.sqlite",
         resources / "generated" / "index_manifest.json",
+        resources / "generated" / "search_profiles" / "qwen" / "active.json",
+        resources / "generated" / "search_profiles" / "qwen" / "vectors" / "manifest.json",
+        resources / "generated" / "search_profiles" / "qwen" / "vectors" / "mapping.sqlite",
+        resources / "generated" / "search_profiles" / "qwen" / "vectors" / "ready.json",
+        resources / "generated" / "search_profiles" / "qwen" / "vectors" / "vectors.npy",
+        resources / "model-receipts" / "embedding_snapshot.json",
+        resources / "model-receipts" / "reranker_snapshot.json",
         resources / "sqlite3.dll",
     ]
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         print("Missing packaged files:")
         print("\n".join(missing))
+        return 1
+    if any(payload.rglob("*.safetensors")) or any(payload.rglob("torch_cuda.dll")):
+        print("The public installer must contain CPU Torch and download the Qwen checkpoints during setup.")
         return 1
     obsolete_resources = [
         resources / "concept_query_lexicon.json",
@@ -56,8 +72,15 @@ def main() -> int:
         print("\n".join(packaged_forbidden))
         return 1
 
+    try:
+        verify_public_library(resources / 'generated' / 'semantic_index.sqlite')
+    except (sqlite3.Error, ValueError) as error:
+        print(error)
+        return 1
+
     manifest = json.loads((resources / "generated" / "index_manifest.json").read_text(encoding="utf-8"))
-    with sqlite3.connect(resources / "generated" / "semantic_index.sqlite") as con:
+    uri = (resources / "generated" / "semantic_index.sqlite").resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as con:
         metadata = dict(con.execute("SELECT key, value FROM metadata").fetchall())
         evidence_count = con.execute("SELECT COUNT(*) FROM evidence").fetchone()[0]
         source_count = con.execute("SELECT COUNT(*) FROM sources").fetchone()[0]

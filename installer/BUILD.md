@@ -23,6 +23,11 @@ the semantic smoke test. These must be the same revisions and receipts the
 public profile expects. Pass `-ModelsDir` for a custom checkpoint location and
 `-IsccPath` if the compiler is outside the standard installation paths.
 
+The installer stages the search-only SQLite file, its manifest, and the
+matching Qwen profile and vectors. It rejects auxiliary KB tables, indexes,
+and views. The rebuild uses the complete source KB to produce the compact
+search index.
+
 For a new approved public library, update the KB and SQLite fingerprints in
 `installer/public_library.py` from the verified public bundle.
 

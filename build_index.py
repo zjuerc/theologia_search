@@ -320,10 +320,21 @@ def build_semantic_index(
     index_manifest_path: Path = DEFAULT_INDEX_MANIFEST_PATH,
     layer: str = "primary",
     author_period_rows: list[dict] | None = None,
-    include_kb_support: bool = False,
+    bind_kb_snapshot: bool | None = None,
     portable: bool = False,
 ) -> dict:
+    try:
+        from .library_pipeline import kb as kb_inputs
+    except ImportError:
+        from library_pipeline import kb as kb_inputs
+
     manifest = load_manifest(kb_dir)
+    if bind_kb_snapshot is None:
+        bind_kb_snapshot = "source_packages_manifest" in manifest.get("files", {})
+    snapshot = kb_inputs.inventory(kb_dir) if bind_kb_snapshot else None
+    build_metadata = {"search_index_layout": kb_inputs.SEARCH_INDEX_LAYOUT}
+    if snapshot is not None:
+        build_metadata["kb_snapshot_sha256"] = snapshot["fingerprint"]
     sources = load_sources(manifest, kb_dir)
     evidence_rows = load_evidence_rows(manifest, kb_dir, layer)
     evidence_ids = {row["evidence_id"] for row in evidence_rows}
@@ -332,7 +343,6 @@ def build_semantic_index(
     term_stats = compute_term_stats(evidence_rows, evidence_terms)
     author_period_rows = (load_author_period_rows(index_path) if author_period_rows is None
                           else list(author_period_rows))
-    support_metadata = {}
     author_period_lookup = periods.build_author_lookup(author_period_rows)
 
     index_path.parent.mkdir(parents=True, exist_ok=True)
@@ -530,21 +540,11 @@ def build_semantic_index(
             ],
         )
         install_page_locations(con, kb_dir, manifest)
+        con.executemany("INSERT INTO metadata(key, value) VALUES (?, ?)", build_metadata.items())
+        kb_inputs.verify_search_index(con, snapshot)
+        if snapshot is not None and kb_inputs.inventory(kb_dir)["fingerprint"] != snapshot["fingerprint"]:
+            raise SemanticSearchError("KB inputs changed during index build")
         con.commit()
-        if include_kb_support:
-            con.row_factory = sqlite3.Row
-            try:
-                from .library_pipeline import kb as full_kb
-            except ImportError:
-                from library_pipeline import kb as full_kb
-            snapshot = full_kb.inventory(kb_dir)
-            counts = full_kb.add_projection(con, kb_dir, snapshot)
-            full_kb.verify_projection(con, kb_dir, snapshot)
-            if full_kb.inventory(kb_dir)["fingerprint"] != snapshot["fingerprint"]:
-                raise SemanticSearchError("KB inputs changed during index build")
-            support_metadata = {"kb_snapshot_sha256":snapshot["fingerprint"],
-                "kb_support_schema_version":"1.0.0", "kb_input_files":snapshot["files"],
-                "support_record_counts":counts}
     except Exception:
         con.rollback()
         raise
@@ -578,7 +578,9 @@ def build_semantic_index(
     }
     if manifest.get("pagination"):
         index_manifest["pagination"] = manifest["pagination"]
-    index_manifest.update(support_metadata)
+    index_manifest.update(build_metadata)
+    if snapshot is not None:
+        index_manifest["kb_input_files"] = snapshot["files"]
     write_json(index_manifest_path, index_manifest)
     return index_manifest
 

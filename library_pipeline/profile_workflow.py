@@ -25,13 +25,14 @@ def source_index(kb_dir, profile, snapshot, seed):
     if published.is_file() and (published.parent / 'index_manifest.json').is_file():
         with connection(published) as con:
             metadata = dict(con.execute('SELECT key,value FROM metadata'))
+            search_only = kb.has_search_only_layout(con)
         expected_authors = build_index.periods.author_periods_digest(author_rows)
-        if (metadata.get('kb_snapshot_sha256') == fingerprint
+        if (search_only and metadata.get('kb_snapshot_sha256') == fingerprint
                 and metadata.get('layer') == 'primary'
                 and (not author_rows or metadata.get('author_periods_digest') == expected_authors)):
             return published
     key = digest({'kb': fingerprint, 'schema': build_index.SEMANTIC_INDEX_SCHEMA_VERSION,
-                  'dataset': build_index.DATASET_VERSION, 'profile_index_version': 1})
+                  'dataset': build_index.DATASET_VERSION, 'search_index_layout': kb.SEARCH_INDEX_LAYOUT})
     directory = profile.directory / 'search_profiles' / 'indexes' / key[:32]
     index = directory / 'semantic_index.sqlite'
     receipt = directory / 'ready.json'
@@ -47,16 +48,21 @@ def source_index(kb_dir, profile, snapshot, seed):
         saved = read(receipt)
         if saved.get('build_key') != key or saved.get('sqlite_sha256') != file_hash(index):
             raise ValueError('Prepared SQLite index changed')
+        with connection(index) as con:
+            if not kb.has_search_only_layout(con):
+                raise ValueError('Prepared SQLite index contains an obsolete search layout')
         return index
     event('building_profile_sqlite')
     build_index.build_semantic_index(kb_dir=kb_dir, index_path=index,
                                      index_manifest_path=directory/'index_manifest.json',
-                                     author_period_rows=author_rows, include_kb_support=True,
+                                     author_period_rows=author_rows, bind_kb_snapshot=True,
                                      portable=True)
     with connection(index) as con:
         if con.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise ValueError('Prepared SQLite failed integrity check')
-        # The builder already verifies the complete projection against its KB
+        if not kb.has_search_only_layout(con):
+            raise ValueError('Prepared SQLite index contains an obsolete search layout')
+        # The builder already verifies the search index against its KB
         # snapshot. Bind that proof to the snapshot selected by this run.
         projected = con.execute("SELECT value FROM metadata WHERE key='kb_snapshot_sha256'").fetchone()
         if projected is None or projected[0] != fingerprint:

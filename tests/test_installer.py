@@ -11,6 +11,7 @@ from unittest.mock import patch
 from common import SemanticSearchError
 from installer.public_library import PUBLIC_KB_SHA256, verify_public_library
 from installer.stage_public import check_text
+from library_pipeline.kb import SEARCH_INDEX_LAYOUT
 from search_mode import SearchSelection, select_search
 
 
@@ -60,6 +61,7 @@ class InstallerDefinitionTests(unittest.TestCase):
             self.assertEqual(manifest["dataset_version"], sqlite_version)
             self.assertGreaterEqual(con.execute("SELECT COUNT(*) FROM sources").fetchone()[0], 287)
             tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            self.assertFalse({name for name in tables if name.startswith("kb_")})
             self.assertNotIn("morphology_forms", tables)
             self.assertNotIn("evidence_morphology", tables)
             self.assertNotIn("morphology_stats", tables)
@@ -70,6 +72,7 @@ class InstallerDefinitionTests(unittest.TestCase):
             with closing(sqlite3.connect(path)) as con, con:
                 con.execute("CREATE TABLE metadata(key, value)")
                 con.execute("INSERT INTO metadata VALUES ('kb_snapshot_sha256', ?)", (PUBLIC_KB_SHA256,))
+                con.execute("INSERT INTO metadata VALUES ('search_index_layout', ?)", (SEARCH_INDEX_LAYOUT,))
                 con.execute("CREATE TABLE evidence(author)")
                 con.execute("INSERT INTO evidence VALUES ('Public Author')")
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -78,6 +81,12 @@ class InstallerDefinitionTests(unittest.TestCase):
                 with closing(sqlite3.connect(path)) as con, con:
                     con.execute("INSERT INTO evidence VALUES ('Unapproved Author')")
                 with self.assertRaisesRegex(ValueError, "does not match the approved public release"):
+                    verify_public_library(path)
+            with closing(sqlite3.connect(path)) as con, con:
+                con.execute("CREATE TABLE kb_occurrence_locations(payload_json TEXT)")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch("installer.public_library.PUBLIC_SQLITE_SHA256", digest):
+                with self.assertRaisesRegex(ValueError, "without auxiliary KB schema"):
                     verify_public_library(path)
 
     def test_public_staging_rejects_absolute_paths(self):

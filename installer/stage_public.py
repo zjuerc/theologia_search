@@ -8,14 +8,15 @@ import shutil
 import sys
 from urllib.parse import quote
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if __package__:
     from .public_library import PUBLIC_KB_SHA256, verify_public_library
 else:
     from public_library import PUBLIC_KB_SHA256, verify_public_library
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build_index import DATASET_VERSION
 from library_pipeline.embeddings import EmbeddingStore
+from library_pipeline.kb import SEARCH_INDEX_LAYOUT
 from library_pipeline.storage import connection, file_hash, read, write
 from qwen_search.profiles import contained, default_qwen_profile
 from search_support.models import verify_snapshot
@@ -73,6 +74,9 @@ def stage_library(source, staging):
     vectors = contained(source, active['embedding_dir'])
     manifest_path = source / 'index_manifest.json'
     manifest = read(manifest_path)
+    if (manifest.get('search_index_layout') != SEARCH_INDEX_LAYOUT
+            or manifest.get('kb_snapshot_sha256') != PUBLIC_KB_SHA256):
+        raise ValueError('The public manifest must describe the approved search-only index.')
     ready = read(vectors / 'ready.json')
     if any(item.get('dataset_version') != DATASET_VERSION for item in (manifest, active, ready)):
         raise ValueError(f'Expected public library version {DATASET_VERSION}.')

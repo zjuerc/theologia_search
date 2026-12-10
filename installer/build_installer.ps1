@@ -55,8 +55,6 @@ $payload = Join-Path $dist 'TheologiaSearch'
 $resources = Join-Path $payload '_internal'
 Copy-Item -LiteralPath (Join-Path $stage 'generated'),(Join-Path $stage 'model-receipts') -Destination $resources -Recurse
 Copy-Item -LiteralPath (Join-Path $stage 'runtime-notices') -Destination (Join-Path $resources 'license') -Recurse
-& $PythonExe (Join-Path $InstallerDir 'verify_package.py') $payload
-if ($LASTEXITCODE -ne 0) { throw 'Packaged payload validation failed.' }
 
 $packagedExe = Join-Path $payload 'TheologiaSearch.exe'
 $oldBackend = $env:THEOLOGIA_SEARCH_BACKEND
@@ -86,6 +84,9 @@ try {
     $env:LOCALAPPDATA = $oldAppData
     $env:QT_QPA_PLATFORM = $oldQt
 }
+
+& $PythonExe (Join-Path $InstallerDir 'verify_package.py') $payload
+if ($LASTEXITCODE -ne 0) { throw 'Packaged payload validation failed.' }
 
 $manifest = Join-Path $stage 'qwen_downloads.iss'
 $payloadBytes = [int64](Get-ChildItem -LiteralPath $payload -Recurse -File | Measure-Object -Sum Length).Sum

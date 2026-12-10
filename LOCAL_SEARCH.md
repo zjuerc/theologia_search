@@ -9,7 +9,7 @@ Qwen is unavailable, the installed app uses regular search and displays why.
 
 ## Install the search library
 
-Extract all parts of the matching data archive beside the source code.
+Extract the matching data archive beside the source code.
 Keep the SQLite file, manifest, and Qwen profile together in `generated/`.
 
 ```text

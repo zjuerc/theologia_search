@@ -11,6 +11,7 @@ from pathlib import Path
 try:
     from .public_library import verify_public_library
 except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from public_library import verify_public_library
 
 
@@ -42,6 +43,13 @@ def main() -> int:
     if missing:
         print("Missing packaged files:")
         print("\n".join(missing))
+        return 1
+    library = resources / "generated"
+    expected_library = {path for path in required if path.is_relative_to(library)}
+    extra_library = {path for path in library.rglob("*") if path.is_file()} - expected_library
+    if extra_library:
+        print("Unexpected packaged library files:")
+        print("\n".join(str(path.relative_to(library)) for path in sorted(extra_library)))
         return 1
     if any(payload.rglob("*.safetensors")) or any(payload.rglob("torch_cuda.dll")):
         print("The public installer must contain CPU Torch and download the Qwen checkpoints during setup.")
@@ -111,6 +119,9 @@ def main() -> int:
                     return 1
     manifest_version = manifest.get("dataset_version")
     sqlite_version = metadata.get("dataset_version")
+    if manifest.get("search_index_layout") != metadata.get("search_index_layout"):
+        print("The packaged index and manifest disagree on the search layout.")
+        return 1
     if not manifest_version:
         print("Manifest missing dataset_version")
         return 1

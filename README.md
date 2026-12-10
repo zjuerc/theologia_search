@@ -218,9 +218,8 @@ generated/index_manifest.json
 generated/search_profiles/qwen/
 ```
 
-For a fresh source checkout, download every numbered part of the data archive
-from the matching release. Put the parts together and extract from the first
-part with 7-Zip into the source folder. The archive creates `generated/` with
+For a fresh source checkout, download the data archive from the matching
+release and extract it with 7-Zip into the source folder. The archive creates `generated/` with
 the SQLite database, the matching manifest, and Qwen vectors. See
 [local search setup](LOCAL_SEARCH.md) for the optional models.
 [Theologia Search releases](https://github.com/zjuerc/theologia_search/releases/latest)
@@ -239,7 +238,7 @@ distributed as a matched pair.
 
 ### Downloading a newer released dataset
 
-1. Download all numbered parts of the data archive from the corresponding release.
+1. Download the data archive from the corresponding release.
    [Theologia Search releases](https://github.com/zjuerc/theologia_search/releases/latest)
 2. Close Theologia Search and back up your existing `generated/` folder.
 3. Extract the archive beside the application so that the database, manifest,

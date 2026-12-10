@@ -2,10 +2,10 @@
 
 Download the latest release [here](https://github.com/zjuerc/theologia_search/releases/).
 
-Theologia Search is a deterministic search application for a source-faithful
-collection of Christian theological books. It retrieves and ranks evidence from
-a local SQLite index. It does not generate theological conclusions, summaries,
-or answers with an AI model.
+Theologia Search finds and ranks cited passages from a local collection of
+Christian theological books. It supports [Qwen semantic search](#qwen-semantic-search)
+and regular word-based search over a SQLite index. Both return passages you can
+trace to their sources.
 
 This folder is the retrieval and application layer. The factual knowledge base
 is maintained separately and supplies the source evidence, citations, and
@@ -15,11 +15,8 @@ metadata used to build the index.
 
 ### Aim
 
-The project makes a large historical theology collection searchable while
-keeping every result traceable to its source. Mechanical grammatical variants,
-optional corpus co-occurrence, ranking, author periods, and result clusters are
-deterministic retrieval aids.
-They do not replace reading the cited passage or make a doctrinal judgment.
+The project makes a large historical theology collection searchable and brings
+passages from different periods into view for comparison.
 
 ### Current database
 
@@ -49,8 +46,8 @@ when rebuilding the SQLite index or working with the source evidence.
 ### What users receive
 
 Users receive ranked evidence passages with source title, author, heading,
-snippet, evidence ID, and context actions. Regular search returns up to the
-selected limit independently within each historical period. Advanced search can
+snippet, evidence ID, and context actions. The GUI applies the selected result
+limit independently within each historical period. Advanced search can
 combine concept, author, mentioned author, period, book, and chapter metadata.
 
 The work author and mentioned author are separate concepts. A passage in
@@ -61,10 +58,47 @@ searchable through the Mentioned author field.
 The installer contains the searchable index and application resources. It does
 not contain the raw knowledge-base repository or original book PDFs.
 
+### Qwen semantic search
+
+Semantic search can find passages that discuss the idea in your query using
+different words. When Qwen is available, enter a term, a short phrase, or a
+question in the usual search field or pass it to the CLI with `--concept`.
+By default, the app uses regular word-based search when the local Qwen models
+are missing. The Qwen models work in two stages.
+
+1. **The embedder finds candidate passages.** Each indexed passage has a
+   precomputed embedding, a list of numbers that represents its meaning. Qwen
+   turns your query into the same kind of embedding and compares it with the
+   passage embeddings. This comparison, called *cosine similarity*, gives
+   higher scores to vectors that point in similar directions. The app keeps up
+   to twice the requested result limit as candidates.
+2. **The reranker checks each candidate against the query.** Qwen scores the
+   query and full indexed passage together to judge how well the passage
+   addresses the query. For a plain concept search, the app drops candidates
+   below the relevance cutoff, orders the rest by reranker score, and returns
+   up to the requested limit. The reranker only sees the shortlist, so a
+   relevant passage can be missed at either stage.
+
+With a GUI limit of `10`, this means up to 20 candidates and up to 10 results
+in each historical period. In the CLI, `--limit 10` applies across the whole
+search by default. Add `--period-sections` to apply the same limit to each
+period. A cutoff can leave a group with fewer results or none at all.
+
+For example, the question `How are faith and good works related?` could
+shortlist a passage that describes *obedience as the fruit of faith*. The
+reranker can put that passage ahead of one that merely lists the words
+*faith* and *works* because the first passage addresses the relationship.
+This example illustrates how the search works. Actual results depend on the
+indexed passages and any filters you apply.
+
+A **Qwen** score on a result card estimates relevance to the current query.
+Open the cited passage in context to check what the author actually argues.
+In Advanced Search, a shortlisted passage can also qualify through a metadata
+`OR` condition, such as a matching author, and is shown as **Metadata match**
+if it falls below the semantic cutoff.
+
 ### Search policy
 
-- When Qwen is available, cosine similarity selects candidates and the reranker
-  scores the full passages.
 - Regular search uses deterministic query expansion and mechanical grammatical
   variants.
 - No generated theological summaries or conclusions are stored.
@@ -123,7 +157,7 @@ The numbered areas are:
 
 1. Search field.
 2. Result limit. The limit applies independently to each historical section.
-3. Regular search button.
+3. Search button.
 4. Advanced search button.
 5. Search history.
 6. Historical period sections.
@@ -131,28 +165,24 @@ The numbered areas are:
 8. Full-context action.
 9. Application status.
 
-### Regular search
+### Search by concept
 
-1. Enter a word or phrase in the Search field, such as `grace` or
-   `relationship between three persons in trinity`.
+1. Enter a word, phrase, or question in the Search field, such as `grace` or
+   `How are faith and good works related?`.
 2. Choose a result limit. A limit of `10` means up to 10 results in each
-   historical period, not 10 total.
+   historical period.
 3. Select Search or press Enter.
-4. Read the three period columns independently. An empty period is meaningful
-   only when the requested concept and filters have no matching evidence there.
-
-Results show the source, work author, heading, quality label, score, and a
-highlighted snippet. The score is a bounded comparison score for the same
-query; it is not a probability or a measure of theological truth.
+4. Read the period columns independently. An empty column means the search
+   returned no results for that period with the current query and filters.
 
 ### Result details
 
 - **Source** identifies the indexed volume.
 - **Author** is the work or evidence author used for historical grouping.
 - **Heading** identifies the chapter or section when available.
-- **Quality** reports the strength of literal, structural, and
-  curated-term matches.
-- **Snippet** provides local evidence context and highlighted matches.
+- **Quality** shows the Qwen reranker score for semantic matches. Regular
+  search uses labels for literal, structural, and curated-term matches.
+- **Snippet** previews the passage and highlights matching words when present.
 - **Read Full Text** opens the surrounding source context from the index.
 
 Search history appears in the left panel. It is saved per Windows user at:
@@ -169,7 +199,7 @@ not change the index.
 Select Advanced to combine metadata fields with a concept search. The available
 fields are:
 
-- **Concept or phrase**: the deterministic text search query.
+- **Concept or phrase** is the text query to match against indexed passages.
 - **Author**: the work or evidence author.
 - **Mentioned author**: a person discussed in the evidence, separate from the
   work author.
@@ -183,8 +213,8 @@ branch matches. Text fields use case-insensitive token-substring matching.
 Numeric chapter terms use complete-token matching, so chapter `29` does not
 match chapter `129`.
 
-Metadata-only searches are supported. An explicitly selected period is a hard
-scope; an unrestricted search still shows the period sections independently.
+Metadata-only searches are supported. The GUI displays historical period
+sections independently.
 
 ### Reading historical results correctly
 
@@ -327,10 +357,10 @@ python ./search.py --concept "grace" --period-sections --limit 10
 Useful examples:
 
 ```powershell
-# Search and show deterministic expansion
+# Show deterministic expansion in regular search
 python ./search.py --concept "relationship between three persons in trinity" --period-sections --cluster-results --show-expansion --limit 10
 
-# Show raw terms, mechanical variants, phrases, and FTS terms
+# Show the active search plan
 python ./search.py --concept "animal soul" --show-query-plan
 
 # Filter by work author
@@ -351,7 +381,7 @@ python ./search.py --concept "grace" --period-sections --jsonl --limit 10
 # Omit snippets from readable output
 python ./search.py --concept "grace" --no-snippet --limit 10
 
-# Add corpus-derived neighboring terms
+# Add corpus-derived neighboring terms in regular search
 python ./search.py --concept "trinity" --cooccurrence-expansion --show-expansion
 
 # Show recurring nearby phrases for human review
@@ -365,13 +395,17 @@ The CLI supports `--source`, `--author`, `--authors`,
 `--cooccurrence-expansion`, `--jsonl`, `--no-snippet`, and
 `--rebuild-index`.
 
+With Qwen active, `--show-query-plan` shows the semantic search plan.
+The `--candidate-limit`, `--lexicon`, and `--cooccurrence-expansion` options
+apply to regular search.
+
 The full combination of advanced metadata fields is available through the Qt
 dialog and Python API. The CLI's `--section` option is the direct command-line
 heading/chapter filter.
 
 ### Python API
 
-The main retrieval API is in `search.py`:
+The regular search API is in `search.py`:
 
 - `search_concept(...)`: search one concept against a database connection.
 - `search_concept_by_period(...)`: return independent period-grouped results.
